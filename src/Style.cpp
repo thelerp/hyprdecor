@@ -30,7 +30,10 @@ namespace {
     SP<CIntValue>             g_minimize, g_exposure, g_move, g_close;
     SP<CIntValue>             g_height, g_button, g_gap, g_inset, g_edge, g_fontPoints, g_fontWeight, g_buttons;
     SP<CBoolValue>            g_buttonsRight, g_bars, g_always;
-    SP<CFloatValue>           g_widthCap, g_heightCap, g_glyphScale;
+#ifndef LERP_NATIVE
+    SP<CFloatValue>           g_widthCap, g_heightCap;
+#endif
+    SP<CFloatValue>           g_glyphScale;
     SP<CStringValue>          g_fontFamily;
     SP<Style::Config>         g_hoverConfig, g_fadeConfig, g_rollOutConfig, g_rollInConfig, g_minimizeConfig;
 
@@ -114,8 +117,10 @@ void Style::init(HANDLE handle) {
     g_fontPoints   = addSize("plugin:hyprdecor:font_size", "Title font size in points", 10);
     g_fontWeight   = addSize("plugin:hyprdecor:font_weight", "Title font weight", 600);
     g_fontFamily   = add(makeShared<CStringValue>("plugin:hyprdecor:font_family", "Title fontconfig family", "sans-serif"));
+#ifndef LERP_NATIVE
     g_widthCap     = addCap("plugin:hyprdecor:width_cap", "Initial floating width as a share of the work area", 0.7F);
     g_heightCap    = addCap("plugin:hyprdecor:height_cap", "Initial floating height as a share of the work area", 0.8F);
+#endif
     g_minimize     = addMs("plugin:hyprdecor:minimize_duration", "Genie minimize/restore duration in ms", 373);
     g_exposure     = addMs("plugin:hyprdecor:minimize_exposure", "Genie motion blur exposure in ms", 22);
     g_move         = addMs("plugin:hyprdecor:move_duration", "Window geometry transition duration in ms", 479);
@@ -208,5 +213,7 @@ double       Style::gap() { return g_gap->value(); }
 double       Style::inset() { return g_inset->value(); }
 bool         Style::buttonsRight() { return g_buttonsRight->value(); }
 double       Style::edge() { return g_edge->value(); }
+#ifndef LERP_NATIVE
 Vector2D     Style::sizeCap() { return {g_widthCap->value(), g_heightCap->value()}; }
+#endif
 Style::SFont Style::font() { return {g_fontFamily->value(), sc<int>(g_fontPoints->value()), sc<int>(g_fontWeight->value())}; }

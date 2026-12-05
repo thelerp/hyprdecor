@@ -22,6 +22,7 @@ class CGenie {
     bool sameDestination(PHLWINDOW window) const;
     PHLMONITOR monitor() const;
     void damage();
+    static void releaseMonitor(PHLMONITOR monitor);
     static void clearPass();
 
   private:

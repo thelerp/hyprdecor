@@ -261,6 +261,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 APICALL EXPORT void PLUGIN_EXIT() {
     WorkspaceMode::exit();
 #ifndef LERP_NATIVE
+    Stacking::exit();
     ClientState::exit();
     Zoom::exit();
     ResizeSync::exit();

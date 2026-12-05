@@ -8,5 +8,4 @@ namespace WindowMotion {
     void init(HANDLE handle);
     void exit();
     bool suppressed(PHLWINDOW window);
-    bool available();
 }

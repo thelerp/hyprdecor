@@ -9,11 +9,11 @@ Not affiliated with Hyprland or hyprwm.
 
 - Hyprland **>= 0.57** (with development headers discoverable via `pkg-config hyprland`)
 - A C++23-capable `g++` compiler (unit tests require only C++20)
-- Build dependencies: `pkg-config`, `pixman-1`, `libdrm`, `libinput`, `libudev`, `wayland-server`, `xkbcommon`, `lua5.4`
+- Build dependencies: `pkg-config`, `pixman-1`, `libdrm`, `libinput`, `libudev`, `wayland-server`, `xkbcommon`, `lua5.5`
 
 ## `LERP_NATIVE` mode on `hyprlerp`
 
-`build.sh` automatically detects whether the active `hyprland` headers belong to `hyprlerp` by probing `WindowBackend.hpp` for native Lerp window support (`hasPendingResize`).
+`build.sh` automatically detects whether the active `hyprland` headers belong to `hyprlerp` via `pkg-config --variable=lerp_native hyprland`, falling back to probing `WindowBackend.hpp` for native Lerp window support (`hasPendingResize`) on older installs.
 
 - On **`hyprlerp`**, the plugin compiles with `-DLERP_NATIVE`, omits modules handled natively by the compositor (`Placement.cpp`, `ResizeSync.cpp`, `Zoom.cpp`, `Stacking.cpp`, `ClientState.cpp`), and installs to `${XDG_DATA_HOME:-$HOME/.local/share}/hyprdecor/lerp/hyprdecor.so`.
 - On **stock Hyprland**, the full plugin is built and installed to `${XDG_DATA_HOME:-$HOME/.local/share}/hyprdecor/hyprdecor.so`.

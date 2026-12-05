@@ -22,6 +22,7 @@ namespace {
     using RenderFadeouts = void (*)(void*, Render::CRenderContext&, PHLMONITOR, Desktop::eFadeoutPlane, PHLWORKSPACE, Render::eSceneMode);
     using WindowAt               = PHLWINDOW (*)(const void*, const Vector2D&, uint16_t, PHLWINDOW);
 
+    HANDLE         g_handle             = nullptr;
     CFunctionHook* g_drawHook           = nullptr;
     CFunctionHook* g_fullscreenDrawHook = nullptr;
     CFunctionHook* g_hitHook            = nullptr;
@@ -161,6 +162,7 @@ namespace {
 }
 
 void Stacking::init(HANDLE handle) {
+    g_handle         = handle;
     g_renderWindow   = reinterpret_cast<RenderWindow>(HookHelper::find(handle, "renderWindow", "Render::IHyprRenderer::renderWindow("));
     g_shouldRender   = reinterpret_cast<ShouldRender>(HookHelper::find(handle, "shouldRenderWindowInScene", "Render::IHyprRenderer::shouldRenderWindowInScene("));
     g_renderFadeouts = reinterpret_cast<RenderFadeouts>(HookHelper::find(handle, "renderFadeouts", "Render::IHyprRenderer::renderFadeouts(", "Render::eSceneMode)"));
@@ -172,6 +174,18 @@ void Stacking::init(HANDLE handle) {
             {"windowAt", "Desktop::CViewHitTester::windowAt(", (void*)hkWindowAt, &g_hitHook},
         }))
         return;
+    g_renderWindow   = nullptr;
+    g_shouldRender   = nullptr;
+    g_renderFadeouts = nullptr;
+    g_handle         = nullptr;
     HyprlandAPI::addNotification(handle, "[hyprdecor] Hyprland's drawing could not be hooked; a clicked tiled window stays under floating ones",
                                  CHyprColor{1.0, 0.2, 0.2, 1.0}, 5000);
+}
+
+void Stacking::exit() {
+    HookHelper::removeAll(g_handle, {&g_drawHook, &g_fullscreenDrawHook, &g_hitHook});
+    g_renderWindow   = nullptr;
+    g_shouldRender   = nullptr;
+    g_renderFadeouts = nullptr;
+    g_handle         = nullptr;
 }

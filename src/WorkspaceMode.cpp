@@ -45,7 +45,7 @@ namespace {
     }
 
     void save() {
-        StateFile::saveAtomic(StateFile::path("workspace-modes"), [](std::ofstream& output) {
+        StateFile::saveAtomic(StateFile::path("workspace-modes"), [](std::ostream& output) {
             for (const auto& [workspace, floating] : g_modes)
                 output << floating << ' ' << std::quoted(workspace) << '\n';
         });

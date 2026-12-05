@@ -113,7 +113,7 @@ namespace {
 }
 
 std::optional<CHyprColor> AppColor::top(PHLWINDOW window) {
-    const auto root = window->resource();
+    const auto root = window ? window->resource() : nullptr;
     if (!root || root->m_current.size.x <= 0 || root->m_current.size.y <= 0)
         return std::nullopt;
 

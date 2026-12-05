@@ -186,12 +186,6 @@ void Pointer::button(const IPointer::SButtonEvent& e) {
         std::erase(g_state->held, e.button);
 }
 
-std::optional<Vector2D> Pointer::dragPress(PHLWINDOW window) {
-    if (g_state->dragging.lock() == window)
-        return g_state->pressed;
-    return std::nullopt;
-}
-
 void Pointer::modeChanged(PHLWINDOW window, bool floated) {
     const auto bar = CTitleBar::of(window);
     if (!bar)
@@ -226,6 +220,8 @@ bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::a
     }
 
     const auto w = m_window.lock();
+    if (!w)
+        return false;
     if (!Desktop::focusState()->isWindowActive(w))
         Desktop::focusState()->rawWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
     if (w->isFloating())
@@ -253,14 +249,15 @@ bool CTitleBar::onInputOnDeco(const eInputType type, const Vector2D& pos, std::a
     m_lastClickMs     = now;
     m_lastClickPos    = pos;
     g_state->dragging = w;
-    g_state->pressed  = pos;
     const auto bar    = barBox();
-    g_state->grab     = {(pos.x - bar.x) / bar.w, pos.y - bar.y};
+    g_state->grab     = {bar.w > 0 ? (pos.x - bar.x) / bar.w : 0.5, pos.y - bar.y};
     return true;
 }
 
 void CTitleBar::act(int button) {
     const auto w = m_window.lock();
+    if (!w)
+        return;
     switch (button) {
         case 0: (void)Config::Actions::closeWindow(w); break;
         case 1: minimizeWindow(w); break;

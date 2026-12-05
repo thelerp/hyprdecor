@@ -12,10 +12,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace {
-    // Reused across transitions to avoid allocating a full-screen FP16 framebuffer on every minimize.
-    SP<Render::IFramebuffer> g_blurFB;
+    // Pooled per monitor to avoid reallocating or thrashing FP16 framebuffers across monitors.
+    std::unordered_map<PHLMONITORREF, SP<Render::IFramebuffer>> g_blurFBs;
 
     double smoothstep(double from, double to, double value) {
         const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
@@ -69,16 +70,21 @@ namespace {
         return best;
     }
 
-    SP<Render::IFramebuffer> acquireBlurFB(const SP<Render::IFramebuffer>& snapshot) {
-        if (Style::minimizeExposure() <= 0 || !g_pHyprRenderer->fp16Supported()) return nullptr;
+    SP<Render::IFramebuffer> acquireBlurFB(const PHLMONITOR& monitor, const SP<Render::IFramebuffer>& snapshot) {
+        if (!monitor || Style::minimizeExposure() <= 0 || !g_pHyprRenderer->fp16Supported()) return nullptr;
+        std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
         // Half-resolution accumulation gives 4x more motion-blur samples at the same memory bandwidth.
         const Vector2D SIZE{std::max(1.0, std::floor(snapshot->m_size.x * 0.5)), std::max(1.0, std::floor(snapshot->m_size.y * 0.5))};
-        if (!g_blurFB) g_blurFB = g_pHyprRenderer->createFB("Genie motion exposure");
-        if (!g_blurFB->isAllocated() || g_blurFB->m_size != SIZE || g_blurFB->m_drmFormat != DRM_FORMAT_ABGR16161616F) {
-            if (!g_blurFB->alloc(SIZE.x, SIZE.y, DRM_FORMAT_ABGR16161616F)) return nullptr;
+        auto&          fb = g_blurFBs[monitor];
+        if (!fb) fb = g_pHyprRenderer->createFB("Genie motion exposure");
+        if (!fb->isAllocated() || fb->m_size != SIZE || fb->m_drmFormat != DRM_FORMAT_ABGR16161616F) {
+            if (!fb->alloc(SIZE.x, SIZE.y, DRM_FORMAT_ABGR16161616F)) {
+                g_blurFBs.erase(monitor);
+                return nullptr;
+            }
         }
-        g_blurFB->setImageDescription(snapshot->imageDescription());
-        return g_blurFB;
+        fb->setImageDescription(snapshot->imageDescription());
+        return fb;
     }
 
     // Lower edge necks toward the icon first, then the upper edge follows; UVs stay on the snapshot.
@@ -209,7 +215,7 @@ UP<CGenie> CGenie::capture(PHLWINDOW window, const CBox& target, float from, SP<
             effect->m_source.h, effect->m_frame.w, effect->m_frame.h);
         return nullptr;
     }
-    effect->m_blur = acquireBlurFB(SNAPSHOT);
+    effect->m_blur = acquireBlurFB(MONITOR, SNAPSHOT);
     return effect;
 }
 
@@ -331,8 +337,13 @@ void CGenie::damage() {
     m_lastDamaged = CUR;
 }
 
+void CGenie::releaseMonitor(PHLMONITOR monitor) {
+    if (monitor) g_blurFBs.erase(monitor);
+    std::erase_if(g_blurFBs, [](const auto& kv) { return kv.first.expired(); });
+}
+
 void CGenie::clearPass() {
-    g_blurFB.reset();
+    g_blurFBs.clear();
     auto& ctx = g_pHyprRenderer->context();
     ctx.m_pass.removeAllOfType("CGeniePass");
     if (ctx.m_currentPass && ctx.m_currentPass != &ctx.m_pass)

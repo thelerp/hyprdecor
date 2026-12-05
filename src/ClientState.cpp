@@ -43,11 +43,18 @@ namespace {
     constexpr auto SETTLE = std::chrono::milliseconds(1000);
     constexpr auto DEDUPE = std::chrono::milliseconds(150);
 
-    std::unordered_map<Desktop::View::CWindow*, std::chrono::steady_clock::time_point> g_openedAt;
-    std::unordered_map<Desktop::View::CWindow*, std::chrono::steady_clock::time_point> g_lastRequest;
-    std::unordered_map<Desktop::View::CWindow*, CHyprSignalListener>                   g_minimize;
-    std::unordered_map<Desktop::View::CWindow*, bool>                                  g_honest;
-    std::vector<CHyprSignalListener>                                                   g_listeners;
+    std::unordered_map<PHLWINDOWREF, std::chrono::steady_clock::time_point> g_openedAt;
+    std::unordered_map<PHLWINDOWREF, std::chrono::steady_clock::time_point> g_lastRequest;
+    std::unordered_map<PHLWINDOWREF, CHyprSignalListener>                   g_minimize;
+    std::unordered_map<PHLWINDOWREF, bool>                                  g_honest;
+    std::vector<CHyprSignalListener>                                        g_listeners;
+
+    void pruneExpired() {
+        std::erase_if(g_minimize, [](const auto& kv) { return kv.first.expired(); });
+        std::erase_if(g_openedAt, [](const auto& kv) { return kv.first.expired(); });
+        std::erase_if(g_lastRequest, [](const auto& kv) { return kv.first.expired(); });
+        std::erase_if(g_honest, [](const auto& kv) { return kv.first.expired(); });
+    }
 
     // Append MINIMIZE in-place; GTK 4.20+ ignores a second wm_capabilities event.
     void hkSendCaps(void* self, wl_array* caps) {
@@ -76,12 +83,16 @@ namespace {
         wl_array_release(&arr);
     }
 
-    bool settling(Desktop::View::CWindow* window) {
+    bool settling(const PHLWINDOW& window) {
+        if (!window)
+            return false;
         const auto it = g_openedAt.find(window);
         return it != g_openedAt.end() && std::chrono::steady_clock::now() - it->second < SETTLE;
     }
 
-    bool duplicate(Desktop::View::CWindow* window) {
+    bool duplicate(const PHLWINDOW& window) {
+        if (!window)
+            return false;
         const auto now = std::chrono::steady_clock::now();
         const auto it  = g_lastRequest.find(window);
         const bool dup = it != g_lastRequest.end() && now - it->second < DEDUPE;
@@ -89,13 +100,15 @@ namespace {
         return dup;
     }
 
-    bool isHonest(Desktop::View::CWindow* window) {
+    bool isHonest(const PHLWINDOW& window) {
+        if (!window)
+            return false;
         const auto it = g_honest.find(window);
         return it != g_honest.end() && it->second;
     }
 
     void zoomRequest(PHLWINDOW window) {
-        if (!window || !window->mapped() || settling(window.get()) || duplicate(window.get()))
+        if (!window || !window->mapped() || settling(window) || duplicate(window))
             return;
         if (Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_FULLSCREEN)
             return;
@@ -128,13 +141,14 @@ namespace {
     void attach(PHLWINDOW window) {
         if (!window)
             return;
-        g_openedAt[window.get()] = std::chrono::steady_clock::now();
-        g_honest[window.get()]   = honestClient(window);
-        const auto toplevel      = toplevelOf(window);
+        pruneExpired();
+        g_openedAt[window] = std::chrono::steady_clock::now();
+        g_honest[window]   = honestClient(window);
+        const auto toplevel = toplevelOf(window);
         if (!toplevel)
             return;
         PHLWINDOWREF weak = window;
-        g_minimize[window.get()] = toplevel->m_events.stateChanged.listen([weak] {
+        g_minimize[window] = toplevel->m_events.stateChanged.listen([weak] {
             const auto w = weak.lock();
             if (!w || !w->mapped() || !w->resource())
                 return;
@@ -147,11 +161,11 @@ namespace {
     void detach(PHLWINDOW window) {
         if (!window)
             return;
-        auto* key = window.get();
-        g_minimize.erase(key);
-        g_openedAt.erase(key);
-        g_lastRequest.erase(key);
-        g_honest.erase(key);
+        g_minimize.erase(window);
+        g_openedAt.erase(window);
+        g_lastRequest.erase(window);
+        g_honest.erase(window);
+        pruneExpired();
     }
 
     // Withhold maximize from stock Hyprland (which only updates client state) and toggle zoom instead.
@@ -169,12 +183,12 @@ namespace {
 }
 
 void ClientState::syncMaximized(PHLWINDOW window) {
-    if (!window || !isHonest(window.get()))
+    if (!window || !isHonest(window))
         return;
     PHLWINDOWREF weak = window;
     g_pEventLoopManager->doLater([weak] {
         const auto w = weak.lock();
-        if (!w || !w->mapped() || !isHonest(w.get()))
+        if (!w || !w->mapped() || !isHonest(w))
             return;
         const auto top = toplevelOf(w);
         if (!top)

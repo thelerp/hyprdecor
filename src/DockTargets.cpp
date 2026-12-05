@@ -25,23 +25,46 @@ namespace {
         return value;
     }
 
+    constexpr size_t MAX_MONITORS            = 32;
+    constexpr size_t MAX_ENTRIES_PER_MONITOR = 512;
+    constexpr size_t MAX_TOTAL_ENTRIES       = 1024;
+    constexpr size_t MAX_NAME_LEN            = 256;
+    constexpr double MAX_COORD               = 65536.0;
+    constexpr double MAX_DIM                 = 32768.0;
+
+    void rawGetField(lua_State* L, int tableIdx, const char* key) {
+        const int absIdx = lua_absindex(L, tableIdx);
+        lua_pushstring(L, key);
+        lua_rawget(L, absIdx);
+    }
+
     // Return cleanly on bad data so Lua longjmp never skips container destructors.
     int publish(lua_State* L) {
         luaL_checktype(L, 1, LUA_TTABLE);
         decltype(g_targets) next;
+        size_t              totalEntries = 0;
         lua_pushnil(L);
         while (lua_next(L, 1)) {
+            if (next.size() >= MAX_MONITORS) return 0;
             if (lua_type(L, -2) != LUA_TSTRING || !lua_istable(L, -1)) return 0;
-            auto& entries = next[lua_tostring(L, -2)];
-            for (size_t i = 1; i <= lua_rawlen(L, -1); ++i) {
-                lua_rawgeti(L, -1, i);
+            size_t      monLen = 0;
+            const char* monStr = lua_tolstring(L, -2, &monLen);
+            if (!monStr || monLen == 0 || monLen > MAX_NAME_LEN) return 0;
+            auto&        entries = next[std::string{monStr, monLen}];
+            const size_t count   = lua_rawlen(L, -1);
+            if (count > MAX_ENTRIES_PER_MONITOR || totalEntries + count > MAX_TOTAL_ENTRIES) return 0;
+            for (size_t i = 1; i <= count; ++i) {
+                lua_rawgeti(L, -1, static_cast<lua_Integer>(i));
                 if (!lua_istable(L, -1)) return 0;
-                lua_getfield(L, -1, "address");
-                uintptr_t key = 0;
+                rawGetField(L, -1, "address");
+                uintptr_t  key     = 0;
                 const bool ADDRESS = !lua_isnil(L, -1);
                 if (ADDRESS) {
                     if (lua_type(L, -1) != LUA_TSTRING) return 0;
-                    std::string_view address = lua_tostring(L, -1);
+                    size_t      addrLen = 0;
+                    const char* addrStr = lua_tolstring(L, -1, &addrLen);
+                    if (!addrStr || addrLen == 0 || addrLen > 32) return 0;
+                    std::string_view address{addrStr, addrLen};
                     if (address.starts_with("0x")) address.remove_prefix(2);
                     const auto READ = std::from_chars(address.data(), address.data() + address.size(), key, 16);
                     if (!key || READ.ec != std::errc{} || READ.ptr != address.data() + address.size()) return 0;
@@ -49,27 +72,31 @@ namespace {
                 lua_pop(L, 1);
                 std::string app;
                 if (!ADDRESS) {
-                    lua_getfield(L, -1, "appId");
+                    rawGetField(L, -1, "appId");
                     if (lua_type(L, -1) != LUA_TSTRING) return 0;
-                    app = identity(lua_tostring(L, -1));
+                    size_t      appLen = 0;
+                    const char* appStr = lua_tolstring(L, -1, &appLen);
+                    if (!appStr || appLen == 0 || appLen > MAX_NAME_LEN) return 0;
+                    app = identity(std::string{appStr, appLen});
                     lua_pop(L, 1);
                     if (app.empty()) return 0;
                 }
                 CBox box;
                 for (const auto& [name, out] : {std::pair<const char*, double*>{"x", &box.x}, {"y", &box.y}, {"width", &box.w}, {"height", &box.h}}) {
-                    lua_getfield(L, -1, name);
-                    const bool NUMBER = lua_isnumber(L, -1);
-                    *out = lua_tonumber(L, -1);
+                    rawGetField(L, -1, name);
+                    const bool NUMBER = lua_type(L, -1) == LUA_TNUMBER;
+                    *out              = NUMBER ? lua_tonumber(L, -1) : 0.0;
                     lua_pop(L, 1);
                     if (!NUMBER || !std::isfinite(*out)) return 0;
                 }
-                if (box.w <= 0 || box.h <= 0) return 0;
-                lua_getfield(L, -1, "pinned");
+                if (std::abs(box.x) > MAX_COORD || std::abs(box.y) > MAX_COORD || box.w <= 0 || box.h <= 0 || box.w > MAX_DIM || box.h > MAX_DIM) return 0;
+                rawGetField(L, -1, "pinned");
                 if (!lua_isnil(L, -1) && !lua_isboolean(L, -1)) return 0;
                 const bool PINNED = lua_toboolean(L, -1);
                 lua_pop(L, 1);
                 if (ADDRESS) entries.windows.emplace(key, STarget{box, PINNED});
                 else entries.apps.emplace(app, STarget{box, PINNED});
+                ++totalEntries;
                 lua_pop(L, 1);
             }
             lua_pop(L, 1);

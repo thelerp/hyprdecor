@@ -32,7 +32,7 @@ namespace {
     CFunctionHook* g_draw = nullptr;
     HANDLE g_handle;
     std::vector<CHyprSignalListener> g_listeners;
-    std::unordered_map<Desktop::View::CWindow*, UP<CGenie>> g_effects;
+    std::unordered_map<PHLWINDOWREF, UP<CGenie>> g_effects;
     std::vector<UP<CGenie>> g_closing;
     struct SOpening {
         PHLWINDOWREF window;
@@ -40,7 +40,7 @@ namespace {
         PHLWORKSPACEREF workspace;
         CBox target;
     };
-    std::unordered_map<Desktop::View::CWindow*, SOpening> g_opening;
+    std::unordered_map<PHLWINDOWREF, SOpening> g_opening;
 
     void resetWorkspaceFade(PHLWINDOW window) {
         window->presentation().alpha(Desktop::View::WINDOW_ALPHA_MOVE_TO_WORKSPACE)->setValueAndWarp(1.F);
@@ -65,8 +65,8 @@ namespace {
             LOG(Log::DEBUG, "[hyprdecor] genie fallback ({}): window motion is off", kind);
             return;
         }
-        if (minimizing) g_opening.erase(window.get());
-        if (const auto EXISTING = g_effects.find(window.get()); EXISTING != g_effects.end()) {
+        if (minimizing) g_opening.erase(window);
+        if (const auto EXISTING = g_effects.find(window); EXISTING != g_effects.end()) {
             window->takeOverMinimizeVisual();
             EXISTING->second->toward(minimizing);
             return;
@@ -85,7 +85,7 @@ namespace {
         if (auto effect = CGenie::capture(window, localTarget(window), minimizing ? 0.F : 1.F, snapshot)) {
             window->takeOverMinimizeVisual();
             effect->toward(minimizing);
-            g_effects.insert_or_assign(window.get(), std::move(effect));
+            g_effects.insert_or_assign(window, std::move(effect));
             LOG(Log::DEBUG, "[hyprdecor] genie played ({})", kind);
         } else
             LOG(Log::DEBUG, "[hyprdecor] genie fallback ({}): capture failed", kind);
@@ -99,17 +99,17 @@ namespace {
         const auto W = selected.value_or(Desktop::focusState()->window());
         const bool MIN = validMapped(W) && minimized(workspace) && !minimized(W->m_workspace);
         const bool RESTORE = validMapped(W) && !minimized(workspace) && minimized(W->m_workspace);
-        if (MIN || RESTORE) g_opening.erase(W.get());
+        if (MIN || RESTORE) g_opening.erase(W);
         const bool MOTION = (MIN || RESTORE) && Style::motionEnabled();
         UP<CGenie> captured;
-        if (MOTION && MIN && !g_effects.contains(W.get()))
+        if (MOTION && MIN && !g_effects.contains(W))
             if (const auto TARGET = DockTargets::find(W)) captured = CGenie::capture(W, *TARGET, 0.F);
 
         // Run the real move once so focus, mode, workspace, and box stay authoritative.
         auto result = HookHelper::original<Move>(g_move)(workspace, silent, selected);
         if (!result || !MOTION || !validMapped(W) || W->m_workspace != workspace) return result;
 
-        auto existing = g_effects.find(W.get());
+        auto existing = g_effects.find(W);
         if (existing != g_effects.end() && (!RESTORE || existing->second->sameDestination(W))) {
             existing->second->toward(MIN);
         } else {
@@ -123,10 +123,10 @@ namespace {
                 }
             if (captured) {
                 captured->toward(MIN);
-                g_effects.emplace(W.get(), std::move(captured));
+                g_effects.emplace(W, std::move(captured));
             }
         }
-        if (g_effects.contains(W.get())) resetWorkspaceFade(W);
+        if (g_effects.contains(W)) resetWorkspaceFade(W);
         return result;
     }
 #endif
@@ -154,7 +154,7 @@ namespace {
         finishShadow(window);
         if (auto effect = CGenie::capture(window, target, 1.F)) {
             effect->toward(false);
-            g_effects.insert_or_assign(window.get(), std::move(effect));
+            g_effects.insert_or_assign(window, std::move(effect));
         } else {
             FADE->setValueAndWarp(FROM);
             *FADE = GOAL;
@@ -164,10 +164,11 @@ namespace {
     }
 
     void closed(PHLWINDOW window) {
-        g_opening.erase(window.get());
+        if (!window) return;
+        g_opening.erase(window);
         const auto TARGET = DockTargets::find(window, true);
         UP<CGenie> effect;
-        if (const auto IT = g_effects.find(window.get()); IT != g_effects.end()) {
+        if (const auto IT = g_effects.find(window); IT != g_effects.end()) {
             if (TARGET) effect = std::move(IT->second);
             g_effects.erase(IT);
         } else if (TARGET) {
@@ -196,6 +197,7 @@ namespace {
     void beforeFrame(PHLMONITOR monitor) {
         const bool ENABLED = Style::motionEnabled();
         std::erase_if(g_opening, [&](const auto& entry) {
+            if (entry.first.expired()) return true;
             const auto& OPEN = entry.second;
             const auto W = OPEN.window.lock();
             if (!ENABLED || !validMapped(W) || !W->m_workspace || W->m_monitor != OPEN.monitor || W->m_workspace != OPEN.workspace || !W->m_workspace->visible()) return true;
@@ -204,7 +206,7 @@ namespace {
             return true;
         });
         std::erase_if(g_effects, [ENABLED](const auto& entry) {
-            return !ENABLED || !entry.second->valid() || entry.second->finished();
+            return entry.first.expired() || !ENABLED || !entry.second->valid() || entry.second->finished();
         });
         std::erase_if(g_closing, [ENABLED](const auto& effect) {
             return !ENABLED || !effect->valid() || effect->finished();
@@ -249,7 +251,7 @@ void WindowMotion::init(HANDLE handle) {
         if (!w->sizeAnimation()->isBeingAnimated()) w->sizeAnimation()->onAnimationEnd();
         // Snapshot dock target at map time before this window gets its own icon.
         if (Style::motionEnabled())
-            if (const auto TARGET = DockTargets::find(w)) g_opening.insert_or_assign(w.get(), SOpening{w, w->m_monitor, w->m_workspace, *TARGET});
+            if (const auto TARGET = DockTargets::find(w)) g_opening.insert_or_assign(w, SOpening{w, w->m_monitor, w->m_workspace, *TARGET});
     }));
     g_listeners.emplace_back(events.window.close.listen(closed));
 #ifdef LERP_NATIVE
@@ -257,18 +259,17 @@ void WindowMotion::init(HANDLE handle) {
 #endif
     g_listeners.emplace_back(events.monitor.removed.listen([](PHLMONITOR m) {
         DockTargets::forget(m);
-        std::erase_if(g_opening, [&](const auto& entry) { return entry.second.monitor.lock() == m; });
-        std::erase_if(g_effects, [&](const auto& entry) { return entry.second->monitor() == m; });
+        std::erase_if(g_opening, [&](const auto& entry) { return entry.first.expired() || entry.second.monitor.lock() == m; });
+        std::erase_if(g_effects, [&](const auto& entry) { return entry.first.expired() || entry.second->monitor() == m; });
         std::erase_if(g_closing, [&](const auto& effect) { return effect->monitor() == m; });
+        CGenie::releaseMonitor(m);
     }));
     g_listeners.emplace_back(events.config.reloaded.listen([] { g_opening.clear(); g_effects.clear(); g_closing.clear(); }));
 }
 
 bool WindowMotion::suppressed(PHLWINDOW window) {
-    return window && g_effects.contains(window.get()) && Style::motionEnabled();
+    return window && g_effects.contains(window) && Style::motionEnabled();
 }
-
-bool WindowMotion::available() { return g_draw != nullptr; }
 
 void WindowMotion::exit() {
     g_listeners.clear();

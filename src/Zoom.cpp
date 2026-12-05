@@ -34,11 +34,16 @@ namespace {
         bool inherited = false;
     };
 
-    std::unordered_map<Desktop::View::CWindow*, SRestore> g_soft;
-    std::unordered_map<Desktop::View::CWindow*, std::optional<SRestore>> g_native;
+    std::unordered_map<PHLWINDOWREF, SRestore> g_soft;
+    std::unordered_map<PHLWINDOWREF, std::optional<SRestore>> g_native;
     std::vector<SPending> g_pending;
     std::vector<PHLWINDOWREF> g_reflow;
     SP<CEventLoopTimer> g_deferred;
+
+    void pruneExpired() {
+        std::erase_if(g_soft, [](const auto& kv) { return kv.first.expired(); });
+        std::erase_if(g_native, [](const auto& kv) { return kv.first.expired(); });
+    }
 
     void setSoftTag(PHLWINDOW window, bool on);
 
@@ -48,10 +53,11 @@ namespace {
     }
 
     void saveSoft() {
-        StateFile::saveAtomic(StateFile::path("soft-max-windows"), [](std::ofstream& out) {
+        pruneExpired();
+        StateFile::saveAtomic(StateFile::path("soft-max-windows"), [](std::ostream& out) {
             out << "instance " << std::quoted(instance()) << '\n';
             for (const auto& window : Desktop::windowState()->windows()) {
-                const auto it = g_soft.find(window.get());
+                const auto it = g_soft.find(window);
                 if (it == g_soft.end()) continue;
                 const auto& r = it->second;
                 out << std::hex << reinterpret_cast<std::uintptr_t>(window.get()) << std::dec << ' '
@@ -75,7 +81,7 @@ namespace {
             for (const auto& window : Desktop::windowState()->windows()) {
                 if (reinterpret_cast<std::uintptr_t>(window.get()) != address || window->metadata().initialAppID() != app)
                     continue;
-                g_soft[window.get()] = r;
+                g_soft[window] = r;
                 setSoftTag(window, true);
                 break;
             }
@@ -105,7 +111,7 @@ namespace {
         if (!window || !window->mapped() || !window->m_workspace ||
             Fullscreen::controller()->getFullscreenModes(window).internal != Fullscreen::FSMODE_NONE)
             return;
-        g_soft[window.get()] = restore;
+        g_soft[window] = restore;
         setSoftTag(window, true);
         if (!window->isFloating())
             (void)Config::Actions::floatWindow(Config::Actions::TOGGLE_ACTION_ENABLE, window);
@@ -131,7 +137,7 @@ namespace {
             if (!pending.inherited)
                 continue;
             if (const auto window = pending.window.lock(); window && window->m_workspace == pending.workspace) {
-                g_soft[window.get()] = pending.restore;
+                g_soft[window] = pending.restore;
                 Zoom::restore(window);
             }
         }
@@ -152,7 +158,7 @@ void Zoom::init(HANDLE handle) {
         throw std::runtime_error("[hyprdecor] could not register toggle_maximize");
     for (const auto& window : Desktop::windowState()->windows())
         if (window && Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_MAXIMIZED)
-            g_native.emplace(window.get(), std::nullopt);
+            g_native.emplace(window, std::nullopt);
 }
 
 void Zoom::exit() {
@@ -161,6 +167,8 @@ void Zoom::exit() {
     g_deferred.reset();
     g_pending.clear();
     g_reflow.clear();
+    g_soft.clear();
+    g_native.clear();
 }
 
 void Zoom::onFullscreen(PHLWINDOW window) {
@@ -168,13 +176,13 @@ void Zoom::onFullscreen(PHLWINDOW window) {
         return;
     const auto mode = Fullscreen::controller()->getFullscreenModes(window).internal;
     if (mode == Fullscreen::FSMODE_MAXIMIZED) {
-        if (const auto it = g_soft.find(window.get()); it != g_soft.end()) {
-            g_native[window.get()] = it->second;
+        if (const auto it = g_soft.find(window); it != g_soft.end()) {
+            g_native[window] = it->second;
             g_soft.erase(it);
             setSoftTag(window, false);
             saveSoft();
         } else
-            g_native.try_emplace(window.get(), std::nullopt);
+            g_native.try_emplace(window, std::nullopt);
 
         bool replaced = false;
         std::erase_if(g_pending, [&](const SPending& pending) {
@@ -191,7 +199,7 @@ void Zoom::onFullscreen(PHLWINDOW window) {
         return;
     }
 
-    const auto it = g_native.find(window.get());
+    const auto it = g_native.find(window);
     if (it == g_native.end())
         return;
     const auto inherited = it->second;
@@ -207,9 +215,10 @@ void Zoom::onFullscreen(PHLWINDOW window) {
 void Zoom::onClose(PHLWINDOW window) {
     if (!window)
         return;
-    g_soft.erase(window.get());
-    g_native.erase(window.get());
-    std::erase_if(g_pending, [&](const SPending& p) { return p.window.lock() == window; });
+    g_soft.erase(window);
+    g_native.erase(window);
+    pruneExpired();
+    std::erase_if(g_pending, [&](const SPending& p) { return p.window.expired() || p.window.lock() == window; });
     saveSoft();
 }
 
@@ -221,16 +230,16 @@ void Zoom::onMove(PHLWINDOW window) {
 }
 
 bool Zoom::isSoft(PHLWINDOW window) {
-    return window && g_soft.contains(window.get());
+    return window && g_soft.contains(window);
 }
 
 bool Zoom::originallyFloating(PHLWINDOW window) {
-    const auto it = window ? g_soft.find(window.get()) : g_soft.end();
+    const auto it = window ? g_soft.find(window) : g_soft.end();
     return it == g_soft.end() ? (window && window->isFloating()) : it->second.floating;
 }
 
 bool Zoom::restore(PHLWINDOW window, bool keepFloating) {
-    const auto it = window ? g_soft.find(window.get()) : g_soft.end();
+    const auto it = window ? g_soft.find(window) : g_soft.end();
     if (it == g_soft.end()) return false;
     const auto restore = it->second;
     g_soft.erase(it);
@@ -246,7 +255,7 @@ bool Zoom::restore(PHLWINDOW window, bool keepFloating) {
 void Zoom::prepareForWorkspaceToggle(PHLWINDOW window) {
     if (!window) return;
     if (!restore(window))
-        if (auto it = g_native.find(window.get()); it != g_native.end())
+        if (auto it = g_native.find(window); it != g_native.end())
             it->second.reset();
 }
 
@@ -257,6 +266,7 @@ void Zoom::toggle(PHLWINDOW window) {
 }
 
 void Zoom::reflowAll() {
+    pruneExpired();
     for (const auto& window : Desktop::windowState()->windows())
         if (isSoft(window)) fillWorkArea(window);
 }

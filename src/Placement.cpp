@@ -35,7 +35,7 @@ namespace {
     std::unordered_map<std::string, SRemembered> g_remembered;
 
     void save() {
-        StateFile::saveAtomic(StateFile::path("remembered"), [](std::ofstream& out) {
+        StateFile::saveAtomic(StateFile::path("remembered"), [](std::ostream& out) {
             for (const auto& [app, r] : g_remembered)
                 out << r.floating << ' ' << sc<int>(r.size.x) << ' ' << sc<int>(r.size.y) << ' ' << app << '\n';
         });

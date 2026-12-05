@@ -18,7 +18,9 @@ done
 [[ -n "$hypr_headers" ]] || { echo "Hyprland headers not found" >&2; exit 1; }
 # Keep hyprlerp builds separate from stock Hyprland builds.
 lerp_native=""
-if grep -q 'hasPendingResize' "$hypr_headers/src/desktop/view/window/WindowBackend.hpp" 2>/dev/null; then
+pc_lerp_native="$(pkg-config --variable=lerp_native hyprland 2>/dev/null || true)"
+if [[ "$pc_lerp_native" == 1 ]] \
+    || { [[ -z "$pc_lerp_native" ]] && grep -q 'hasPendingResize' "$hypr_headers/src/desktop/view/window/WindowBackend.hpp" 2>/dev/null; }; then
     lerp_native=1
     dest="$dest/lerp"
 fi

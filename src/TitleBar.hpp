@@ -95,7 +95,6 @@ struct SState {
     int          armed = -1;
     PHLWINDOWREF dragging;
     Vector2D     grab;
-    Vector2D     pressed;
     PHLWINDOWREF active;
     std::vector<uint32_t> held;
 
@@ -119,7 +118,6 @@ namespace Pointer {
     void exit();
     void move(const Vector2D& pos, Event::SCallbackInfo& info);
     void button(const IPointer::SButtonEvent& e);
-    std::optional<Vector2D> dragPress(PHLWINDOW window);
     void modeChanged(PHLWINDOW window, bool floated);
 }
 
