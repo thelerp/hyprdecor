@@ -50,6 +50,8 @@ CTitleBar::CTitleBar(PHLWINDOW window) : IHyprWindowDecoration(window), m_window
 }
 
 CTitleBar* CTitleBar::of(PHLWINDOW window) {
+    if (!window)
+        return nullptr;
     for (const auto& deco : window->presentation().decorations())
         if (const auto bar = dynamic_cast<CTitleBar*>(deco.get()))
             return bar;
@@ -120,6 +122,10 @@ void CTitleBar::placeUnderGrab(const Vector2D& pointer) {
     const bool fsRestoring = !softRestoring && Fullscreen::controller()->isFullscreen(w);
     if (fsRestoring)
         Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
+
+    // Only reposition after un-maximizing; normal and snapped drags stay under the grab.
+    if (!softRestoring && !fsRestoring)
+        return;
 
     const auto size = fsRestoring ? target->lastFloatingSize() : target->position().size();
     if (size.x <= 0 || size.y <= 0)
