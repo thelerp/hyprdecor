@@ -1,6 +1,6 @@
 # Contributing to hyprdecor
 
-Contributions to `hyprdecor` that keep the plugin clean, self-contained, and compatible with both stock Hyprland (>= 0.57) and `hyprlerp` (`../hyprlerp`) are welcome.
+Contributions to `hyprdecor` that keep the plugin clean, self-contained, and aligned with `hyprlerp` (`../hyprlerp`) are welcome.
 Changes to session helpers or Hyprland config belong in `../lerp`; shared services belong in `../core`; shell UI changes belong in `../mac`.
 
 ## Code style
