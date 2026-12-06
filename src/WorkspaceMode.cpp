@@ -2,9 +2,6 @@
 
 #include "StateFile.hpp"
 #include "WindowMath.hpp"
-#ifndef LERP_NATIVE
-#include "Zoom.hpp"
-#endif
 
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -63,10 +60,6 @@ namespace {
     void setFloating(PHLWINDOW window, bool floating) {
         if (!eligible(window, window ? window->m_workspace : nullptr))
             return;
-#ifndef LERP_NATIVE
-        if (Zoom::isSoft(window))
-            return;
-#endif
         // Keep explicit per-window maximize intact until unset.
         if (Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_MAXIMIZED)
             return;
@@ -83,9 +76,6 @@ namespace {
         for (const auto& window : windows) {
             if (!eligible(window, workspace))
                 continue;
-#ifndef LERP_NATIVE
-            Zoom::prepareForWorkspaceToggle(window);
-#endif
             if (Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_MAXIMIZED)
                 Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
             setFloating(window, floating);

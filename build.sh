@@ -5,7 +5,7 @@ export LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 src="$root/src"
-dest="${XDG_DATA_HOME:-$HOME/.local/share}/hyprdecor"
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/hyprdecor/lerp"
 hypr_version="$(pkg-config --modversion hyprland)"
 hypr_headers=""
 for include_flag in $(pkg-config --cflags-only-I hyprland); do
@@ -16,25 +16,14 @@ for include_flag in $(pkg-config --cflags-only-I hyprland); do
     fi
 done
 [[ -n "$hypr_headers" ]] || { echo "Hyprland headers not found" >&2; exit 1; }
-# Keep hyprlerp builds separate from stock Hyprland builds.
-lerp_native=""
 pc_lerp_native="$(pkg-config --variable=lerp_native hyprland 2>/dev/null || true)"
-if [[ "$pc_lerp_native" == 1 ]] \
-    || { [[ -z "$pc_lerp_native" ]] && grep -q 'hasPendingResize' "$hypr_headers/src/desktop/view/window/WindowBackend.hpp" 2>/dev/null; }; then
-    lerp_native=1
-    dest="$dest/lerp"
+if [[ "$pc_lerp_native" != 1 ]] \
+    && ! grep -q 'hasPendingResize' "$hypr_headers/src/desktop/view/window/WindowBackend.hpp" 2>/dev/null; then
+    echo "hyprdecor requires hyprlerp headers" >&2
+    exit 1
 fi
 stamp="$dest/built-for"
-# hyprlerp handles placement, maximize, stacking, minimize, and resize sync natively.
-sources=()
-for f in "$src"/*.cpp; do
-    if [[ -n "$lerp_native" ]]; then
-        case "$(basename "$f")" in Placement.cpp | ResizeSync.cpp | Zoom.cpp | Stacking.cpp | ClientState.cpp) continue ;; esac
-    else
-        case "$(basename "$f")" in NativeWindow.cpp) continue ;; esac
-    fi
-    sources+=("$f")
-done
+sources=("$src"/*.cpp)
 headers_hash="$(find "$hypr_headers" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 runtime_abi="$(hyprctl version 2>/dev/null | sed -n 's/^Version ABI string: //p' | head -n 1 || true)"
 built_for="$hypr_version $headers_hash ${runtime_abi:-offline} $(cat "$src"/*.cpp "$src"/*.hpp | sha256sum | cut -d' ' -f1)"
@@ -54,7 +43,7 @@ fi
 
 compile() {
     # shellcheck disable=SC2046 # pkg-config's flags are meant to split
-    g++ -shared -fPIC -O2 -std=c++2b --no-gnu-unique -Wall ${lerp_native:+-DLERP_NATIVE} \
+    g++ -shared -fPIC -O2 -std=c++2b --no-gnu-unique -Wall \
         $(pkg-config --cflags pixman-1 libdrm hyprland libinput libudev wayland-server xkbcommon "$lua_pc") \
         "${sources[@]}" -o "$1" $(pkg-config --libs "$lua_pc")
 }

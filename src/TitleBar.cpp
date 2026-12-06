@@ -1,9 +1,6 @@
 #include "TitleBar.hpp"
 #include "Style.hpp"
 #include "WindowMath.hpp"
-#ifndef LERP_NATIVE
-#include "Zoom.hpp"
-#endif
 
 #include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -22,11 +19,7 @@ namespace {
     }
 
     bool isMaximized(PHLWINDOW window) {
-#ifdef LERP_NATIVE
         return window && Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_MAXIMIZED;
-#else
-        return window && (Zoom::isSoft(window) || Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_MAXIMIZED);
-#endif
     }
 }
 
@@ -112,22 +105,10 @@ void CTitleBar::reposition() {
 void CTitleBar::placeUnderGrab(const Vector2D& pointer) {
     const auto w      = m_window.lock();
     const auto target = w ? w->layoutTarget() : nullptr;
-    if (!target || !w->isFloating())
+    if (!target || !w->isFloating() || !Fullscreen::controller()->isFullscreen(w))
         return;
-#ifdef LERP_NATIVE
-    const bool softRestoring = false;
-#else
-    const bool softRestoring = Zoom::restore(w, true);
-#endif
-    const bool fsRestoring = !softRestoring && Fullscreen::controller()->isFullscreen(w);
-    if (fsRestoring)
-        Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
-
-    // Only reposition after un-maximizing; normal and snapped drags stay under the grab.
-    if (!softRestoring && !fsRestoring)
-        return;
-
-    const auto size = fsRestoring ? target->lastFloatingSize() : target->position().size();
+    Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
+    const auto size = target->lastFloatingSize();
     if (size.x <= 0 || size.y <= 0)
         return;
     const auto grab = g_state->grab;

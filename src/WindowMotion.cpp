@@ -2,15 +2,10 @@
 #include "DockTargets.hpp"
 #include "Genie.hpp"
 #include "HookHelper.hpp"
-#ifdef LERP_NATIVE
 #include "WindowMath.hpp"
-#endif
 
 #include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
-#ifndef LERP_NATIVE
-#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
-#endif
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -23,10 +18,6 @@
 #include <unordered_map>
 
 namespace {
-#ifndef LERP_NATIVE
-    using Move = Config::Actions::ActionResult (*)(PHLWORKSPACE, bool, std::optional<PHLWINDOW>);
-    CFunctionHook* g_move = nullptr;
-#endif
     using Draw = void (*)(void*, Render::CRenderContext&, PHLWINDOW, PHLMONITOR, const Render::SWindowRenderPresentation&,
         const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
     CFunctionHook* g_draw = nullptr;
@@ -48,7 +39,6 @@ namespace {
         window->presentation().resetMonitorMovedFrom();
     }
 
-#ifdef LERP_NATIVE
     // hyprlerp offers a pre-hide snapshot during window.minimize; Genie takes over the visual.
     CBox localTarget(PHLWINDOW window) {
         const auto MONITOR = window->m_monitor.lock();
@@ -90,46 +80,6 @@ namespace {
         } else
             LOG(Log::DEBUG, "[hyprdecor] genie fallback ({}): capture failed", kind);
     }
-#else
-    bool minimized(PHLWORKSPACE workspace) {
-        return workspace && workspace->addressableName() == "special:minimized";
-    }
-
-    Config::Actions::ActionResult move(PHLWORKSPACE workspace, bool silent, std::optional<PHLWINDOW> selected) {
-        const auto W = selected.value_or(Desktop::focusState()->window());
-        const bool MIN = validMapped(W) && minimized(workspace) && !minimized(W->m_workspace);
-        const bool RESTORE = validMapped(W) && !minimized(workspace) && minimized(W->m_workspace);
-        if (MIN || RESTORE) g_opening.erase(W);
-        const bool MOTION = (MIN || RESTORE) && Style::motionEnabled();
-        UP<CGenie> captured;
-        if (MOTION && MIN && !g_effects.contains(W))
-            if (const auto TARGET = DockTargets::find(W)) captured = CGenie::capture(W, *TARGET, 0.F);
-
-        // Run the real move once so focus, mode, workspace, and box stay authoritative.
-        auto result = HookHelper::original<Move>(g_move)(workspace, silent, selected);
-        if (!result || !MOTION || !validMapped(W) || W->m_workspace != workspace) return result;
-
-        auto existing = g_effects.find(W);
-        if (existing != g_effects.end() && (!RESTORE || existing->second->sameDestination(W))) {
-            existing->second->toward(MIN);
-        } else {
-            if (existing != g_effects.end()) g_effects.erase(existing);
-            if (RESTORE)
-                if (const auto TARGET = DockTargets::find(W)) {
-                    // Capture the finished layout box instead of mid-travel from the hidden workspace.
-                    W->finishAnimation();
-                    resetWorkspaceFade(W);
-                    captured = CGenie::capture(W, *TARGET, 1.F);
-                }
-            if (captured) {
-                captured->toward(MIN);
-                g_effects.emplace(W, std::move(captured));
-            }
-        }
-        if (g_effects.contains(W)) resetWorkspaceFade(W);
-        return result;
-    }
-#endif
 
     void finishShadow(PHLWINDOW window) {
         const auto CONFIG = Config::animationTree()->getAnimationPropertyConfig("fadeShadow");
@@ -228,16 +178,8 @@ namespace {
 
 void WindowMotion::init(HANDLE handle) {
     g_handle = handle;
-    const bool ok =
-#ifdef LERP_NATIVE
-        (g_draw = HookHelper::install(handle, "renderWindow", "Render::IHyprRenderer::renderWindow(", (void*)draw)) != nullptr;
-#else
-        HookHelper::installAll(handle, {
-            {"moveToWorkspace", "Config::Actions::moveToWorkspace(Hyprutils::Memory::CSharedPointer<", (void*)move, &g_move},
-            {"renderWindow", "Render::IHyprRenderer::renderWindow(", (void*)draw, &g_draw},
-        });
-#endif
-    if (!ok) {
+    g_draw = HookHelper::install(handle, "renderWindow", "Render::IHyprRenderer::renderWindow(", (void*)draw);
+    if (!g_draw) {
         std::cerr << "[hyprdecor] Genie hooks unavailable; using ordinary window actions\n";
         return;
     }
@@ -254,9 +196,7 @@ void WindowMotion::init(HANDLE handle) {
             if (const auto TARGET = DockTargets::find(w)) g_opening.insert_or_assign(w, SOpening{w, w->m_monitor, w->m_workspace, *TARGET});
     }));
     g_listeners.emplace_back(events.window.close.listen(closed));
-#ifdef LERP_NATIVE
     g_listeners.emplace_back(events.window.minimize.listen(nativeMinimize));
-#endif
     g_listeners.emplace_back(events.monitor.removed.listen([](PHLMONITOR m) {
         DockTargets::forget(m);
         std::erase_if(g_opening, [&](const auto& entry) { return entry.first.expired() || entry.second.monitor.lock() == m; });
@@ -278,9 +218,5 @@ void WindowMotion::exit() {
     g_closing.clear();
     DockTargets::clear();
     CGenie::clearPass();
-#ifdef LERP_NATIVE
     HookHelper::remove(g_handle, g_draw);
-#else
-    HookHelper::removeAll(g_handle, {&g_move, &g_draw});
-#endif
 }

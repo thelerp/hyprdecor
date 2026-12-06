@@ -1,13 +1,6 @@
 #include "TitleBar.hpp"
-#ifdef LERP_NATIVE
 #include "NativeWindow.hpp"
-#else
-#include "Zoom.hpp"
-#endif
 #include "Style.hpp"
-#ifndef LERP_NATIVE
-#include "ClientState.hpp"
-#endif
 
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
@@ -27,19 +20,11 @@
 
 namespace {
     void toggleMaximize(PHLWINDOW window) {
-#ifdef LERP_NATIVE
         NativeWindow::toggleMaximize(window);
-#else
-        Zoom::toggle(window);
-#endif
     }
 
     void minimizeWindow(PHLWINDOW window) {
-#ifdef LERP_NATIVE
         NativeWindow::minimize(window);
-#else
-        ClientState::minimize(window);
-#endif
     }
 
     void animate(PHLWINDOW window) {

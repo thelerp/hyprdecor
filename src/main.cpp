@@ -1,18 +1,8 @@
-#ifdef LERP_NATIVE
 #include "NativeWindow.hpp"
-#else
-#include "Placement.hpp"
-#include "Stacking.hpp"
-#endif
 #include "Style.hpp"
 #include "TitleBar.hpp"
 #include "WindowMotion.hpp"
 #include "WorkspaceMode.hpp"
-#ifndef LERP_NATIVE
-#include "ClientState.hpp"
-#include "ResizeSync.hpp"
-#include "Zoom.hpp"
-#endif
 
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
@@ -124,27 +114,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     }
 
     g_state = makeUnique<SState>();
-#ifdef LERP_NATIVE
-    // hyprlerp places, maximizes, stacks and minimizes natively.
     NativeWindow::init(PHANDLE);
     WorkspaceMode::init(PHANDLE);
     Style::init(PHANDLE);
     Pointer::init();
-#else
-    Placement::load();
-    WorkspaceMode::init(PHANDLE);
-    Zoom::init(PHANDLE);
-    Style::init(PHANDLE);
-    ClientState::init(PHANDLE);
-    Pointer::init();
-    // Keep draw and hit-test z-order aligned across tiled and floating windows.
-    Stacking::init(PHANDLE);
-#endif
     WindowMotion::init(PHANDLE);
-#ifndef LERP_NATIVE
-    // hyprlerp synchronises interactive resize natively.
-    ResizeSync::init(PHANDLE);
-#endif
     g_state->resample = makeShared<CEventLoopTimer>(std::nullopt, [](SP<CEventLoopTimer>, void*) { forEachBar([](CTitleBar* bar) { bar->retry(); }); }, nullptr);
     g_pEventLoopManager->addTimer(g_state->resample);
 
@@ -167,14 +141,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     auto& events = Event::bus()->m_events;
     g_state->listeners = {
-#ifndef LERP_NATIVE
-        events.window.openEarly.listen([](PHLWINDOW w) { Placement::place(w); }),
-        events.window.close.listen([](PHLWINDOW w) {
-            Placement::remember(w);
-            Zoom::onClose(w);
-        }),
-        events.exit.listen([] { Placement::rememberAll(); }),
-#endif
         events.window.open.listen([](PHLWINDOW w) {
             WorkspaceMode::onOpen(w);
             onOpen(w);
@@ -195,28 +161,15 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             g_state->active = w;
         }),
         events.window.floating.listen([](PHLWINDOW w) {
-            // Ignore temporary float while dragging a tile; persist real float toggles immediately.
-            if (g_layoutManager->dragController()->target() != w->layoutTarget()) {
-                // Clear fullscreen/maximize on float toggle so Hyprland does not restore it later.
-                if (Fullscreen::controller()->isFullscreen(w))
-                    Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
-#ifndef LERP_NATIVE
-                Placement::floatingChanged(w);
-#endif
-            }
+            // Clear fullscreen/maximize on real float toggles so Hyprland does not restore it later.
+            if (g_layoutManager->dragController()->target() != w->layoutTarget() && Fullscreen::controller()->isFullscreen(w))
+                Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
             Pointer::modeChanged(w, true);
         }),
         events.window.moveToWorkspace.listen([](PHLWINDOW w, PHLWORKSPACE workspace) {
             WorkspaceMode::onMove(w, workspace);
-#ifndef LERP_NATIVE
-            Zoom::onMove(w);
-#endif
         }),
         events.window.fullscreen.listen([](PHLWINDOW w) {
-#ifndef LERP_NATIVE
-            Zoom::onFullscreen(w);
-            ClientState::syncMaximized(w);
-#endif
             WorkspaceMode::onFullscreen(w);
             Pointer::modeChanged(w, false);
         }),
@@ -233,9 +186,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                 bar->resample();
                 bar->damageEntire();
             });
-#ifndef LERP_NATIVE
-            Zoom::reflowAll();
-#endif
         }),
         // Disable direct scanout while a title bar is shown over a fullscreen window.
         events.render.preChecks.listen([](PHLMONITOR m) {
@@ -260,12 +210,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
 APICALL EXPORT void PLUGIN_EXIT() {
     WorkspaceMode::exit();
-#ifndef LERP_NATIVE
-    Stacking::exit();
-    ClientState::exit();
-    Zoom::exit();
-    ResizeSync::exit();
-#endif
     WindowMotion::exit();
     g_state->listeners.clear();
     Pointer::exit();

@@ -38,9 +38,6 @@ namespace Style {
     double   inset();
     bool     buttonsRight();
     double   edge();
-#ifndef LERP_NATIVE
-    Vector2D sizeCap();
-#endif
     SFont    font();
 
     void       init(HANDLE handle);
