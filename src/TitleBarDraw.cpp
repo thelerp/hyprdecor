@@ -193,7 +193,8 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     const float scale   = monitor->m_scale;
     const float alpha   = a * (above() ? 1.F : m_reveal->value());
     const auto  bar     = barBox();
-    const auto  round   = w->presentation().rounding();
+    const auto  radii   = w->presentation().rounding();
+    const float topMax  = std::max(radii.topLeft, radii.topRight);
     const auto  toLocal = [&](CBox box) {
         return box
             .translate(-monitor->m_position + presentation.floatingOffset + presentation.workspaceOffset -
@@ -204,20 +205,27 @@ void CTitleBar::paint(Render::CRenderContext& ctx, PHLMONITOR monitor, float a, 
     const auto clip = toLocal(bar);
 
     // Oversize the rounded rect so its bottom corners stay below the clip; fill the two top-corner gaps under an above bar.
-    const auto shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * round});
+    const auto shape   = toLocal({bar.x, bar.y, bar.w, Style::height() + 2 * topMax});
     const auto addRect = [&](const CBox& c) {
         CRectPassElement::SRectData data;
         data.box           = shape;
         data.clipBox       = c;
         data.color         = withAlpha(m_color->value(), alpha);
-        data.round         = std::round(round * scale);
+        data.round         = Math::SCornerRadii{
+            std::round(radii.topLeft * scale),
+            std::round(radii.topRight * scale),
+            0.F,
+            0.F,
+        };
         data.roundingPower = w->presentation().roundingPower();
         g_pHyprRenderer->addPassElement(ctx, clippedPass(ctx, data));
     };
     addRect(clip);
     if (above()) {
-        addRect(toLocal({bar.x, bar.y + bar.h, round, round}));
-        addRect(toLocal({bar.x + bar.w - round, bar.y + bar.h, round, round}));
+        if (radii.topLeft > 0.F)
+            addRect(toLocal({bar.x, bar.y + bar.h, radii.topLeft, radii.topLeft}));
+        if (radii.topRight > 0.F)
+            addRect(toLocal({bar.x + bar.w - radii.topRight, bar.y + bar.h, radii.topRight, radii.topRight}));
     }
 
     const auto  ink = Style::inkOn(color);

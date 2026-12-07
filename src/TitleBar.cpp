@@ -214,8 +214,10 @@ void CTitleBar::damageEntire() {
     const auto w = m_window.lock();
     if (!validMapped(w))
         return;
-    const auto win = windowBox();
-    g_pHyprRenderer->damageBox({win.x, win.y - Style::height(), win.w, 2 * Style::height() + w->presentation().rounding()});
+    const auto  win      = windowBox();
+    const auto  radii    = w->presentation().rounding();
+    const float topRound = std::max(radii.topLeft, radii.topRight);
+    g_pHyprRenderer->damageBox({win.x, win.y - Style::height(), win.w, 2 * Style::height() + topRound});
 }
 
 eDecorationLayer CTitleBar::getDecorationLayer() {
