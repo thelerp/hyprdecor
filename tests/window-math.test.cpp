@@ -121,6 +121,18 @@ namespace {
         const auto roundTrip = parseWorkspaceMode(saved.str());
         check(roundTrip && roundTrip->floating && roundTrip->workspace == "work\"space", "parser.workspace.quoted-round-trip");
     }
+
+    void motifHints() {
+        using WindowMath::motifWantsTitleBar;
+
+        check(motifWantsTitleBar(0x0, 0x0), "motif.no-decor-flag-defaults-ssd");
+        check(motifWantsTitleBar(0x1, 0x0), "motif.only-functions-flag-defaults-ssd");
+        check(!motifWantsTitleBar(0x2, 0x0), "motif.steam-csd-no-decor");
+        check(!motifWantsTitleBar(0x2, 0x2), "motif.border-only-no-title");
+        check(motifWantsTitleBar(0x2, 0x1), "motif.decor-all");
+        check(motifWantsTitleBar(0x2, 0x8), "motif.decor-title");
+        check(motifWantsTitleBar(0x2, 0x7f), "motif.all-bits-set");
+    }
 }
 
 void genieTarget() {
@@ -137,6 +149,7 @@ int main() {
     placement();
     titleBar();
     parsers();
+    motifHints();
 
     std::cout << "window-math: " << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

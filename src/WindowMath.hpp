@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <optional>
 #include <sstream>
@@ -121,5 +122,15 @@ namespace WindowMath {
         if (!(in >> mode.floating >> std::quoted(mode.workspace)) || mode.workspace.empty())
             return std::nullopt;
         return mode;
+    }
+
+    // _MOTIF_WM_HINTS: honour MWM_HINTS_DECORATIONS (1<<1) so X11 CSD windows skip SSD bars.
+    inline bool motifWantsTitleBar(uint32_t flags, uint32_t decorations) {
+        constexpr uint32_t MWM_HINTS_DECORATIONS = 1u << 1;
+        constexpr uint32_t MWM_DECOR_ALL         = 1u << 0;
+        constexpr uint32_t MWM_DECOR_TITLE       = 1u << 3;
+        if (!(flags & MWM_HINTS_DECORATIONS))
+            return true;
+        return (decorations & (MWM_DECOR_ALL | MWM_DECOR_TITLE)) != 0;
     }
 }

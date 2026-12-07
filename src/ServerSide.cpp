@@ -1,4 +1,5 @@
 #include "TitleBar.hpp"
+#include "WindowMath.hpp"
 
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/X11Backend.hpp>
@@ -10,6 +11,9 @@
 #include <hyprland/src/xwayland/XWayland.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
 
 namespace {
     using CX11Backend  = Desktop::View::CX11Backend;
@@ -25,6 +29,35 @@ namespace {
     struct X11SurfaceTag {};
     WP<CXWaylandSurface> CX11Backend::* getMember(X11SurfaceTag);
     template struct MemberAccess<X11SurfaceTag, WP<CXWaylandSurface> CX11Backend::*, &CX11Backend::m_xwaylandSurface>;
+
+#ifndef NO_XWAYLAND
+    struct XwmConnTag {};
+    UP<CXCBConnection> CXWM::* getMember(XwmConnTag);
+    template struct MemberAccess<XwmConnTag, UP<CXCBConnection> CXWM::*, &CXWM::m_connection>;
+
+    bool motifWantsTitleBar(xcb_window_t xid) {
+        if (!xid || !g_pXWayland || !g_pXWayland->m_wm)
+            return true;
+        const auto&       connPtr = (*g_pXWayland->m_wm).*getMember(XwmConnTag{});
+        xcb_connection_t* conn    = connPtr ? static_cast<xcb_connection_t*>(*connPtr) : nullptr;
+        const auto        atom    = HYPRATOMS.find("_MOTIF_WM_HINTS");
+        if (!conn || atom == HYPRATOMS.end() || !atom->second)
+            return true;
+
+        const auto cookie = xcb_get_property(conn, 0, xid, atom->second, XCB_ATOM_ANY, 0, 5);
+        std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
+            xcb_get_property_reply(conn, cookie, nullptr), &std::free);
+        if (!reply || reply->format != 32 || reply->value_len < 3)
+            return true;
+
+        const auto* hints = static_cast<const uint32_t*>(xcb_get_property_value(reply.get()));
+        return WindowMath::motifWantsTitleBar(hints[0], hints[2]);
+    }
+#else
+    bool motifWantsTitleBar(uint32_t) {
+        return true;
+    }
+#endif
 
     struct XdgDecosTag {};
     CDecorations CXDGDecorationProtocol::* getMember(XdgDecosTag);
@@ -71,9 +104,10 @@ bool CTitleBar::wanted(PHLWINDOW window) {
             const auto surface = (static_cast<CX11Backend&>(window->backend()).*getMember(X11SurfaceTag{})).lock();
             if (!surface || window->backend().traits().overrideRedirect || window->backend().traits().suggestsNoBorder)
                 return false;
-            const auto& types = surface->m_atoms;
-            return types.empty() || std::ranges::contains(types, HYPRATOMS["_NET_WM_WINDOW_TYPE_NORMAL"]) ||
+            const auto& types  = surface->m_atoms;
+            const bool  normal = types.empty() || std::ranges::contains(types, HYPRATOMS["_NET_WM_WINDOW_TYPE_NORMAL"]) ||
                 std::ranges::contains(types, HYPRATOMS["_NET_WM_WINDOW_TYPE_DIALOG"]);
+            return normal && motifWantsTitleBar(surface->m_xID);
         }
         case MODE_NO_PROTOCOL:
         case MODE_NOT_TOPLEVEL:
